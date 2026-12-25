@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { hasCloudKv, kvGet, kvSetIfNotExists } from './kv.ts';
 import { DATA_DIR } from './store.ts';
 
 const KEY_FILE = path.join(DATA_DIR, 'ed25519_keys.json');
+const CLOUD_KEY_NAME = 'printdrop:ed25519_keys:v1';
 
 interface KeyPairCache {
   privateKeyPem: string;
@@ -13,47 +15,104 @@ interface KeyPairCache {
 
 let cached: KeyPairCache | null = null;
 
-function ensureKeyPair(): KeyPairCache {
-  if (cached) return cached;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-
-  // Prefer environment-provided PEM key pair when deployed, otherwise persist in /data
+function buildFromEnv(): KeyPairCache | null {
   const envPriv = process.env.PRINTDROP_ED25519_PRIVATE_KEY_PEM;
   if (envPriv && envPriv.includes('PRIVATE KEY')) {
     const privObj = crypto.createPrivateKey(envPriv.replace(/\\n/g, '\n'));
     const pubObj = crypto.createPublicKey(privObj);
     const spkiDer = pubObj.export({ type: 'spki', format: 'der' });
-    cached = {
+    return {
       privateKeyPem: privObj.export({ type: 'pkcs8', format: 'pem' }).toString(),
       publicKeyPem: pubObj.export({ type: 'spki', format: 'pem' }).toString(),
       publicKeyRawB64: spkiDer.subarray(-32).toString('base64'),
     };
-    return cached;
   }
+  return null;
+}
 
-  if (fs.existsSync(KEY_FILE)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(KEY_FILE, 'utf8')) as KeyPairCache;
-      if (parsed.privateKeyPem && parsed.publicKeyRawB64) {
-        cached = parsed;
-        return cached;
-      }
-    } catch {
-      // regenerate cleanly if corrupted
-    }
-  }
-
+function generateFreshKeyPair(): KeyPairCache {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
-  cached = {
+  return {
     privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
     // Last 32 bytes of Ed25519 SPKI DER are the raw 32-byte public key expected by cryptography.Ed25519PublicKey
     publicKeyRawB64: spkiDer.subarray(-32).toString('base64'),
   };
-  fs.writeFileSync(KEY_FILE, JSON.stringify(cached, null, 2), { encoding: 'utf8', mode: 0o600 });
+}
+
+function persistKeyPairLocally(keys: KeyPairCache): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(KEY_FILE, JSON.stringify(keys, null, 2), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Ignore read-only filesystem errors on serverless hosts
+  }
+}
+
+export async function hydrateEd25519KeyFromCloud(): Promise<void> {
+  const fromEnv = buildFromEnv();
+  if (fromEnv) {
+    cached = fromEnv;
+    return;
+  }
+  if (!hasCloudKv()) {
+    ensureKeyPair();
+    return;
+  }
+  if (cached) return;
+  try {
+    const existingRaw = await kvGet(CLOUD_KEY_NAME);
+    if (existingRaw) {
+      const parsed = JSON.parse(existingRaw) as KeyPairCache;
+      if (parsed.privateKeyPem && parsed.publicKeyRawB64) {
+        cached = parsed;
+        persistKeyPairLocally(parsed);
+        return;
+      }
+    }
+    const fresh = ensureKeyPair();
+    const won = await kvSetIfNotExists(CLOUD_KEY_NAME, JSON.stringify(fresh));
+    if (!won) {
+      const winnerRaw = await kvGet(CLOUD_KEY_NAME);
+      if (winnerRaw) {
+        const winner = JSON.parse(winnerRaw) as KeyPairCache;
+        if (winner.privateKeyPem && winner.publicKeyRawB64) {
+          cached = winner;
+          persistKeyPairLocally(winner);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Failed to hydrate Ed25519 key pair from cloud KV:', err);
+  }
+}
+
+function ensureKeyPair(): KeyPairCache {
+  if (cached) return cached;
+
+  const fromEnv = buildFromEnv();
+  if (fromEnv) {
+    cached = fromEnv;
+    return cached;
+  }
+
+  try {
+    if (fs.existsSync(KEY_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(KEY_FILE, 'utf8')) as KeyPairCache;
+      if (parsed.privateKeyPem && parsed.publicKeyRawB64) {
+        cached = parsed;
+        return cached;
+      }
+    }
+  } catch {
+    // regenerate cleanly if corrupted or unreadable
+  }
+
+  cached = generateFreshKeyPair();
+  persistKeyPairLocally(cached);
   return cached;
 }
 

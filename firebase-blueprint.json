@@ -1,0 +1,418 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe owner workspace document for PrintDrop cloud sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing verified email for the authenticated user only.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "DeviceRecord": {
+      "title": "DeviceRecord",
+      "description": "Metadata for a paired Windows PrintDrop Agent (no secret tokens stored).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "locationLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "agentVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "defaultPrinter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "printersSummary": {
+          "type": "array",
+          "description": "Bounded list of up to 12 printer names."
+        },
+        "lastSeen": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "pairedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isSimulated": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "shopName",
+        "agentVersion",
+        "defaultPrinter",
+        "printersSummary",
+        "lastSeen",
+        "pairedAt",
+        "isSimulated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PairingCodeRecord": {
+      "title": "PairingCodeRecord",
+      "description": "One-time pairing code record owned by the shop account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "deviceIdHint": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "expiresAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "usedByDeviceId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "code",
+        "shopName",
+        "deviceIdHint",
+        "expiresAt",
+        "used",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DocumentMetaRecord": {
+      "title": "DocumentMetaRecord",
+      "description": "PDF document metadata only (no binary blobs or base64 content).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "originalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "pageCount": {
+          "type": "number"
+        },
+        "widthMm": {
+          "type": "number"
+        },
+        "heightMm": {
+          "type": "number"
+        },
+        "orientation": {
+          "type": "string",
+          "enum": ["portrait", "landscape"]
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "uploadedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "documentId",
+        "originalName",
+        "sizeBytes",
+        "pageCount",
+        "widthMm",
+        "heightMm",
+        "orientation",
+        "uploadedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderRecord": {
+      "title": "OrderRecord",
+      "description": "Print order metadata, settings, pricing, and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "documentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "documentPages": {
+          "type": "number"
+        },
+        "pages": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "copies": {
+          "type": "number"
+        },
+        "color": {
+          "type": "string",
+          "enum": ["bw", "color"]
+        },
+        "paperSize": {
+          "type": "string",
+          "enum": ["A4", "Legal", "Letter"]
+        },
+        "duplex": {
+          "type": "boolean"
+        },
+        "orientation": {
+          "type": "string",
+          "enum": ["portrait", "landscape"]
+        },
+        "totalBdt": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["unpaid", "verified_demo", "verified_live"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["bkash", "nagad", "card"]
+        },
+        "paymentRef": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "awaiting_payment",
+            "authorized",
+            "sent_to_agent",
+            "downloading",
+            "printing",
+            "completed",
+            "paper_jam",
+            "out_of_paper",
+            "offline",
+            "error",
+            "cancelled"
+          ]
+        },
+        "lockedSettings": {
+          "type": "boolean"
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderId",
+        "deviceId",
+        "documentId",
+        "documentName",
+        "documentPages",
+        "pages",
+        "copies",
+        "color",
+        "paperSize",
+        "duplex",
+        "orientation",
+        "totalBdt",
+        "paymentStatus",
+        "status",
+        "lockedSettings",
+        "acknowledged",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Root workspace profile per signed-in user."
+    },
+    "/users/{userId}/private/{infoId}": {
+      "schema": { "$ref": "UserPrivateInfo" },
+      "description": "Isolated private PII (verified email) readable/writable only by the owner."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "DeviceRecord" },
+      "description": "Paired Windows PrintDrop Agent metadata owned by the user."
+    },
+    "/users/{userId}/pairingCodes/{codeId}": {
+      "schema": { "$ref": "PairingCodeRecord" },
+      "description": "One-time pairing codes owned by the user."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "DocumentMetaRecord" },
+      "description": "Uploaded PDF metadata owned by the user (no binary blobs)."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "OrderRecord" },
+      "description": "Print order records owned by the user with terminal state locking."
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   OrderStatus,
@@ -13,10 +14,31 @@ import type {
   PrintSettings,
   UploadedDocument,
 } from '../src/types/printdrop.ts';
+import { hasCloudKv, IS_SERVERLESS, kvGet, kvSet } from './kv.ts';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+const PREFERRED_DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'printdrop-data')
+  : path.resolve(process.cwd(), 'data');
+
+export const DATA_DIR = (() => {
+  try {
+    fs.mkdirSync(PREFERRED_DATA_DIR, { recursive: true });
+    return PREFERRED_DATA_DIR;
+  } catch {
+    const fallback = path.join(os.tmpdir(), 'printdrop-data');
+    try {
+      fs.mkdirSync(fallback, { recursive: true });
+    } catch {
+      // keep fallback path; writes remain guarded
+    }
+    return fallback;
+  }
+})();
+
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const CLOUD_STORE_KEY = 'printdrop:store:v1';
+const MAX_KV_PDF_BYTES = 4 * 1024 * 1024; // 4 MB limit for Redis REST PDF persistence
 
 export const PRICING_RATES: PricingRates = {
   bwA4: 2, // BDT per page
@@ -51,15 +73,122 @@ const DEFAULT_STORE: StoreShape = {
 };
 
 function ensureDirs(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(UPLOADS_DIR)) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    }
+  } catch {
+    // Read-only filesystem fallback: keep working from memory/KV
   }
 }
 
+function normalizeStoreShape(parsed: Partial<StoreShape> | null | undefined): StoreShape {
+  return {
+    devices: Array.isArray(parsed?.devices) ? parsed.devices : [],
+    pairingCodes: Array.isArray(parsed?.pairingCodes) ? parsed.pairingCodes : [],
+    documents: Array.isArray(parsed?.documents) ? parsed.documents : [],
+    orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
+    orderCounter: typeof parsed?.orderCounter === 'number' ? parsed.orderCounter : 1024,
+  };
+}
+
 let memoryStore: StoreShape | null = null;
+let storeDirty = false;
+
+export async function hydrateStoreFromCloud(): Promise<void> {
+  if (!hasCloudKv()) return;
+  try {
+    const raw = await kvGet(CLOUD_STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoreShape>;
+      memoryStore = normalizeStoreShape(parsed);
+      storeDirty = false;
+      return;
+    }
+  } catch (err) {
+    console.error('Failed to hydrate PrintDrop store from cloud KV:', err);
+  }
+  if (!memoryStore) {
+    memoryStore = loadStore();
+  }
+}
+
+export async function flushStoreToCloud(): Promise<void> {
+  if (!hasCloudKv() || !storeDirty || !memoryStore) return;
+  try {
+    await kvSet(CLOUD_STORE_KEY, JSON.stringify(memoryStore));
+    storeDirty = false;
+  } catch (err) {
+    console.error('Failed to persist PrintDrop store to cloud KV:', err);
+  }
+}
+
+function safeDocIdForKv(docId: string): string | null {
+  return /^doc_[a-zA-Z0-9_-]{4,40}$/.test(docId) ? `printdrop:pdf:${docId}` : null;
+}
+
+export async function saveDocumentBytes(
+  docId: string,
+  storedFilename: string,
+  bytes: Buffer
+): Promise<{ storedInCloud: boolean }> {
+  ensureDirs();
+  const targetPath = resolveSafeUploadPath(storedFilename);
+  if (targetPath) {
+    try {
+      fs.writeFileSync(targetPath, bytes);
+    } catch {
+      // ignore disk write failure when cloud KV handles persistence
+    }
+  }
+  let storedInCloud = false;
+  const kvKey = safeDocIdForKv(docId);
+  if (hasCloudKv() && kvKey && bytes.length <= MAX_KV_PDF_BYTES) {
+    try {
+      await kvSet(kvKey, bytes.toString('base64'), 60 * 60 * 24 * 7); // 7 days TTL
+      storedInCloud = true;
+    } catch (err) {
+      console.error('Failed to store PDF in cloud KV:', err);
+    }
+  }
+  return { storedInCloud };
+}
+
+export async function loadDocumentBytes(doc: StoredDocument): Promise<Buffer | null> {
+  const safePath = resolveSafeUploadPath(doc.storedFilename);
+  if (safePath && fs.existsSync(safePath)) {
+    try {
+      return fs.readFileSync(safePath);
+    } catch {
+      // fall through to cloud KV
+    }
+  }
+  const kvKey = safeDocIdForKv(doc.id);
+  if (hasCloudKv() && kvKey) {
+    try {
+      const b64 = await kvGet(kvKey);
+      if (b64) {
+        const buf = Buffer.from(b64, 'base64');
+        // Cache into /tmp for subsequent downloads on same warm instance
+        if (safePath) {
+          try {
+            ensureDirs();
+            fs.writeFileSync(safePath, buf);
+          } catch {
+            // ignore /tmp cache error
+          }
+        }
+        return buf;
+      }
+    } catch (err) {
+      console.error('Failed to load PDF from cloud KV:', err);
+    }
+  }
+  return null;
+}
 
 function loadStore(): StoreShape {
   if (memoryStore) return memoryStore;
@@ -68,13 +197,7 @@ function loadStore(): StoreShape {
     try {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as Partial<StoreShape>;
-      memoryStore = {
-        devices: Array.isArray(parsed.devices) ? parsed.devices : [],
-        pairingCodes: Array.isArray(parsed.pairingCodes) ? parsed.pairingCodes : [],
-        documents: Array.isArray(parsed.documents) ? parsed.documents : [],
-        orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-        orderCounter: typeof parsed.orderCounter === 'number' ? parsed.orderCounter : 1024,
-      };
+      memoryStore = normalizeStoreShape(parsed);
       return memoryStore;
     } catch {
       memoryStore = structuredClone(DEFAULT_STORE);
@@ -87,11 +210,19 @@ function loadStore(): StoreShape {
 }
 
 function saveStore(store: StoreShape): void {
+  memoryStore = store;
+  storeDirty = true;
   ensureDirs();
-  const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  try {
+    const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch {
+    // On read-only serverless filesystems, memory + cloud KV handle persistence
+  }
 }
+
+export { hasCloudKv, IS_SERVERLESS };
 
 export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');

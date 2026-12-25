@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageSquare, Radio } from 'lucide-react';
+import { Cloud, LogIn, LogOut, MessageSquare, Radio } from 'lucide-react';
 import { Chatroom3DScene } from './components/Chatroom3DScene';
 import { ChatRoomView } from './components/ChatRoomView';
 import { ConnectDeviceView } from './components/ConnectDeviceView';
+import { useFirebase } from './components/FirebaseProvider';
+import {
+  deleteDeviceFromCloud,
+  loadUserCloudSnapshot,
+  syncDeviceToCloud,
+  syncDocumentMetaToCloud,
+  syncOrderToCloud,
+  syncPairingCodeToCloud,
+} from './lib/firestoreSync';
 import {
   calculatePriceApi,
   cancelOrderApi,
@@ -50,6 +59,8 @@ const INITIAL_MESSAGE: ChatMessage = {
 };
 
 export default function App() {
+  const { user, authReady, isCloudReady, isSigningIn, authError, signInWithGoogle, signOutUser } =
+    useFirebase();
   const [tab, setTab] = useState<MainTab>('chat');
 
   const [devices, setDevices] = useState<PairedDevice[]>([]);
@@ -108,24 +119,92 @@ export default function App() {
     };
   }, []);
 
-  // Poll backend every 3s for real Windows Agent status & live order updates
+  // Restore saved devices, active pairing codes, and orders from Firebase Firestore when signed in
+  useEffect(() => {
+    if (!authReady || !isCloudReady || !user?.uid) return;
+    let active = true;
+    loadUserCloudSnapshot(user.uid)
+      .then((cloud) => {
+        if (!active) return;
+        if (cloud.devices.length > 0) {
+          setDevices((prev) => {
+            const seen = new Set(prev.map((d) => d.deviceId.toUpperCase()));
+            return [...prev, ...cloud.devices.filter((d) => !seen.has(d.deviceId.toUpperCase()))];
+          });
+          setSelectedDeviceId((prev) => prev || cloud.devices[0].deviceId);
+        }
+        if (cloud.pairingCodes.length > 0) {
+          setActivePairingCodes((prev) => {
+            const seen = new Set(prev.map((c) => c.code.toUpperCase()));
+            return [
+              ...prev,
+              ...cloud.pairingCodes.filter((c) => !seen.has(c.code.toUpperCase())),
+            ];
+          });
+        }
+        if (cloud.orders.length > 0) {
+          setOrders((prev) => {
+            const seen = new Set(prev.map((o) => o.orderId.toUpperCase()));
+            return [...prev, ...cloud.orders.filter((o) => !seen.has(o.orderId.toUpperCase()))];
+          });
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setErrorMessage(err instanceof Error ? err.message : 'Cloud sync load failed.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, isCloudReady, user?.uid]);
+
+  // Surface auth errors cleanly
+  useEffect(() => {
+    if (authError) {
+      setErrorMessage(authError);
+    }
+  }, [authError]);
+
+  // Poll backend every 3s for real Windows Agent status & live order updates (preserving cloud records if backend restarts)
   useEffect(() => {
     const timer = window.setInterval(() => {
       fetchDevicesApi()
         .then((res) => {
-          setDevices(res.devices);
-          setActivePairingCodes(res.activePairingCodes);
+          setDevices((prev) => {
+            if (res.devices.length === 0 && isCloudReady) return prev;
+            const liveIds = new Set(res.devices.map((d) => d.deviceId.toUpperCase()));
+            return [
+              ...res.devices,
+              ...(isCloudReady ? prev.filter((d) => !liveIds.has(d.deviceId.toUpperCase())) : []),
+            ];
+          });
+          setActivePairingCodes((prev) => {
+            if (res.activePairingCodes.length === 0 && isCloudReady) return prev;
+            const liveCodes = new Set(res.activePairingCodes.map((c) => c.code.toUpperCase()));
+            return [
+              ...res.activePairingCodes,
+              ...(isCloudReady ? prev.filter((c) => !liveCodes.has(c.code.toUpperCase())) : []),
+            ];
+          });
         })
         .catch(() => {});
 
       fetchOrdersApi()
         .then((res) => {
-          setOrders(res.orders);
+          setOrders((prev) => {
+            if (res.orders.length === 0 && isCloudReady) return prev;
+            const liveOrderIds = new Set(res.orders.map((o) => o.orderId.toUpperCase()));
+            return [
+              ...res.orders,
+              ...(isCloudReady ? prev.filter((o) => !liveOrderIds.has(o.orderId.toUpperCase())) : []),
+            ];
+          });
         })
         .catch(() => {});
     }, 3000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [isCloudReady]);
 
   // Live server price recalculation
   useEffect(() => {
@@ -163,6 +242,9 @@ export default function App() {
     try {
       const { document } = await uploadPdfDocument(file);
       setUploadedDoc(document);
+      if (isCloudReady && user?.uid) {
+        void syncDocumentMetaToCloud(user.uid, document).catch(() => {});
+      }
       const nextSettings: PrintSettings = {
         ...settings,
         pages: `1-${document.pageCount}`,
@@ -232,12 +314,18 @@ export default function App() {
             res.createdOrder!,
             ...prev.filter((o) => o.orderId !== res.createdOrder!.orderId),
           ]);
+          if (isCloudReady && user?.uid) {
+            void syncOrderToCloud(user.uid, res.createdOrder).catch(() => {});
+          }
         } else if (res.referencedOrder) {
           setOrders((prev) =>
             prev.map((o) =>
               o.orderId === res.referencedOrder!.orderId ? res.referencedOrder! : o
             )
           );
+          if (isCloudReady && user?.uid) {
+            void syncOrderToCloud(user.uid, res.referencedOrder).catch(() => {});
+          }
         }
 
         setMessages((prev) => [
@@ -268,7 +356,18 @@ export default function App() {
         setIsSending(false);
       }
     },
-    [activeDevice?.deviceId, activeOrder?.orderId, autoSpeak, isSending, messages, settings, uploadedDoc?.id, voiceLang]
+    [
+      activeDevice?.deviceId,
+      activeOrder?.orderId,
+      autoSpeak,
+      isCloudReady,
+      isSending,
+      messages,
+      settings,
+      uploadedDoc?.id,
+      user?.uid,
+      voiceLang,
+    ]
   );
 
   const handleToggleVoice = () => {
@@ -316,6 +415,9 @@ export default function App() {
       });
       setActiveOrderId(order.orderId);
       setOrders((prev) => [order, ...prev]);
+      if (isCloudReady && user?.uid) {
+        void syncOrderToCloud(user.uid, order).catch(() => {});
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -337,6 +439,9 @@ export default function App() {
       const { order } = await payOrderDemoApi(orderId, method);
       setOrders((prev) => prev.map((o) => (o.orderId === order.orderId ? order : o)));
       setActiveOrderId(order.orderId);
+      if (isCloudReady && user?.uid) {
+        void syncOrderToCloud(user.uid, order).catch(() => {});
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -355,6 +460,9 @@ export default function App() {
     try {
       const { order } = await cancelOrderApi(orderId);
       setOrders((prev) => prev.map((o) => (o.orderId === order.orderId ? order : o)));
+      if (isCloudReady && user?.uid) {
+        void syncOrderToCloud(user.uid, order).catch(() => {});
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not cancel order.');
     }
@@ -363,6 +471,9 @@ export default function App() {
   const handleGenerateCode = async (shopName: string, deviceIdHint?: string) => {
     const { pairingCode } = await generatePairingCodeApi({ shopName, deviceIdHint });
     setActivePairingCodes((prev) => [pairingCode, ...prev]);
+    if (isCloudReady && user?.uid) {
+      void syncPairingCodeToCloud(user.uid, pairingCode).catch(() => {});
+    }
     return pairingCode;
   };
 
@@ -370,17 +481,26 @@ export default function App() {
     const { device } = await createTestAgentApi();
     setDevices((prev) => [device, ...prev.filter((d) => d.deviceId !== device.deviceId)]);
     setSelectedDeviceId(device.deviceId);
+    if (isCloudReady && user?.uid) {
+      void syncDeviceToCloud(user.uid, device).catch(() => {});
+    }
   };
 
   const handleDeleteDevice = async (deviceId: string) => {
-    await deleteDeviceApi(deviceId);
+    await deleteDeviceApi(deviceId).catch(() => {});
     setDevices((prev) => prev.filter((d) => d.deviceId !== deviceId));
+    if (isCloudReady && user?.uid) {
+      void deleteDeviceFromCloud(user.uid, deviceId).catch(() => {});
+    }
     if (selectedDeviceId === deviceId) setSelectedDeviceId('');
   };
 
   const handleSimulateHeartbeat = async (deviceId: string) => {
     const { device } = await simulateHeartbeatApi(deviceId);
     setDevices((prev) => prev.map((d) => (d.deviceId === device.deviceId ? device : d)));
+    if (isCloudReady && user?.uid) {
+      void syncDeviceToCloud(user.uid, device).catch(() => {});
+    }
   };
 
   const handleSimulatePoll = async (deviceId: string) => {
@@ -388,6 +508,11 @@ export default function App() {
     if (res.claimedCount === 0 && res.message) setErrorMessage(res.message);
     const updated = await fetchOrdersApi();
     setOrders(updated.orders);
+    if (isCloudReady && user?.uid) {
+      for (const order of updated.orders.slice(0, 10)) {
+        void syncOrderToCloud(user.uid, order).catch(() => {});
+      }
+    }
   };
 
   return (
@@ -436,14 +561,31 @@ export default function App() {
           </button>
         </nav>
 
-        <div className="hidden items-center shrink-0 sm:flex">
-          <button
-            type="button"
-            onClick={() => setTab(tab === 'devices' ? 'chat' : 'devices')}
-            className="inline-flex min-h-[38px] items-center justify-center whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 px-4 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-95"
-          >
-            {tab === 'devices' ? 'Back to Chat' : 'Connect Device'}
-          </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {user ? (
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              title={`Synced as ${user.email || user.displayName || 'Google user'} — Click to sign out`}
+              className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline max-w-[110px] truncate">
+                {user.displayName?.split(' ')[0] || 'Synced'}
+              </span>
+              <LogOut className="h-3 w-3 opacity-70" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle()}
+              disabled={isSigningIn}
+              className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-white px-3 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-60"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>{isSigningIn ? 'Signing in...' : 'Sign in'}</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -499,6 +641,9 @@ export default function App() {
             onDeviceAdded={(device) => {
               setDevices((prev) => [device, ...prev.filter((d) => d.deviceId !== device.deviceId)]);
               setSelectedDeviceId(device.deviceId);
+              if (isCloudReady && user?.uid) {
+                void syncDeviceToCloud(user.uid, device).catch(() => {});
+              }
             }}
             onDeleteDevice={handleDeleteDevice}
             onCreateTestAgent={handleCreateTestAgent}

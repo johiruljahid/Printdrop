@@ -1,0 +1,394 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Security Primitives ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidStringArray(listVal, maxItems, maxItemLen) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= maxItemLen));
+    }
+
+    // ---- Entity Validation Blueprints (synced with firebase-blueprint.json) ----
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDevice(data, userId, deviceId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.deviceId is string
+        && data.deviceId == deviceId
+        && data.deviceId.size() >= 1 && data.deviceId.size() <= 40
+        && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.shopName is string
+        && data.shopName.size() >= 1 && data.shopName.size() <= 80
+        && isValidOptionalString(data, 'locationLabel', 80)
+        && data.agentVersion is string
+        && data.agentVersion.size() >= 1 && data.agentVersion.size() <= 32
+        && data.defaultPrinter is string
+        && data.defaultPrinter.size() >= 1 && data.defaultPrinter.size() <= 100
+        && isValidStringArray(data.printersSummary, 12, 120)
+        && data.lastSeen is string && data.lastSeen.size() <= 40
+        && data.pairedAt is string && data.pairedAt.size() <= 40
+        && data.isSimulated is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPairingCode(data, userId, codeId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.code is string
+        && data.code == codeId
+        && data.code.size() >= 4 && data.code.size() <= 20
+        && data.code.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.shopName is string
+        && data.shopName.size() >= 1 && data.shopName.size() <= 80
+        && data.deviceIdHint is string && data.deviceIdHint.size() <= 24
+        && data.expiresAt is string
+        && data.expiresAt.size() >= 1 && data.expiresAt.size() <= 40
+        && data.used is bool
+        && isValidOptionalString(data, 'usedByDeviceId', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentMeta(data, userId, docId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.documentId is string
+        && data.documentId == docId
+        && data.documentId.size() >= 1 && data.documentId.size() <= 64
+        && data.documentId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.originalName is string
+        && data.originalName.size() >= 1 && data.originalName.size() <= 120
+        && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 26214400
+        && data.pageCount is number && data.pageCount >= 1 && data.pageCount <= 5000
+        && data.widthMm is number && data.widthMm >= 1 && data.widthMm <= 2000
+        && data.heightMm is number && data.heightMm >= 1 && data.heightMm <= 2000
+        && data.orientation in ['portrait', 'landscape']
+        && isValidOptionalString(data, 'sha256', 64)
+        && data.uploadedAt is string
+        && data.uploadedAt.size() >= 1 && data.uploadedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, userId, orderId) {
+      return data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.orderId is string
+        && data.orderId == orderId
+        && data.orderId.size() >= 1 && data.orderId.size() <= 40
+        && data.orderId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.deviceId is string
+        && data.deviceId.size() >= 1 && data.deviceId.size() <= 40
+        && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.documentId is string
+        && data.documentId.size() >= 1 && data.documentId.size() <= 64
+        && data.documentId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.documentName is string
+        && data.documentName.size() >= 1 && data.documentName.size() <= 120
+        && data.documentPages is number && data.documentPages >= 1 && data.documentPages <= 5000
+        && data.pages is string && data.pages.size() >= 1 && data.pages.size() <= 64
+        && data.copies is number && data.copies >= 1 && data.copies <= 100
+        && data.color in ['bw', 'color']
+        && data.paperSize in ['A4', 'Legal', 'Letter']
+        && data.duplex is bool
+        && data.orientation in ['portrait', 'landscape']
+        && data.totalBdt is number && data.totalBdt >= 1 && data.totalBdt <= 1000000
+        && data.paymentStatus in ['unpaid', 'verified_demo', 'verified_live']
+        && (!('paymentMethod' in data) || data.paymentMethod in ['bkash', 'nagad', 'card'])
+        && isValidOptionalString(data, 'paymentRef', 40)
+        && data.status in [
+          'awaiting_payment',
+          'authorized',
+          'sent_to_agent',
+          'downloading',
+          'printing',
+          'completed',
+          'paper_jam',
+          'out_of_paper',
+          'offline',
+          'error',
+          'cancelled'
+        ]
+        && data.lockedSettings is bool
+        && data.acknowledged is bool
+        && isValidOptionalString(data, 'lastError', 240)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /users/{userId} ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if false;
+
+      // ---- Isolated PII: /users/{userId}/private/{infoId} ----
+      match /private/{infoId} {
+        allow get: if isValidId(userId) && isValidId(infoId) && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(infoId)
+          && incoming().keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt'])
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(infoId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // ---- /users/{userId}/devices/{deviceId} ----
+      match /devices/{deviceId} {
+        allow get: if isValidId(userId) && isValidId(deviceId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(deviceId)
+          && incoming().keys().hasAll([
+            'ownerId', 'deviceId', 'shopName', 'agentVersion', 'defaultPrinter',
+            'printersSummary', 'lastSeen', 'pairedAt', 'isSimulated', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'deviceId', 'shopName', 'locationLabel', 'agentVersion', 'defaultPrinter',
+            'printersSummary', 'lastSeen', 'pairedAt', 'isSimulated', 'createdAt', 'updatedAt'
+          ])
+          && isValidDevice(incoming(), userId, deviceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(deviceId)
+          && isValidDevice(incoming(), userId, deviceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'shopName', 'locationLabel', 'agentVersion', 'defaultPrinter',
+              'printersSummary', 'lastSeen', 'isSimulated', 'updatedAt'
+            ])
+          )
+          && hasParentUser(userId);
+
+        allow delete: if isValidId(userId) && isValidId(deviceId) && isOwner(userId);
+      }
+
+      // ---- /users/{userId}/pairingCodes/{codeId} ----
+      match /pairingCodes/{codeId} {
+        allow get: if isValidId(userId) && isValidId(codeId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(codeId)
+          && incoming().keys().hasAll([
+            'ownerId', 'code', 'shopName', 'deviceIdHint', 'expiresAt',
+            'used', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'code', 'shopName', 'deviceIdHint', 'expiresAt',
+            'used', 'usedByDeviceId', 'createdAt', 'updatedAt'
+          ])
+          && isValidPairingCode(incoming(), userId, codeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(codeId)
+          && isValidPairingCode(incoming(), userId, codeId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().code == existing().code
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedByDeviceId', 'updatedAt'])
+          && hasParentUser(userId);
+
+        allow delete: if isValidId(userId) && isValidId(codeId) && isOwner(userId);
+      }
+
+      // ---- /users/{userId}/documents/{docId} ----
+      match /documents/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(docId)
+          && incoming().keys().hasAll([
+            'ownerId', 'documentId', 'originalName', 'sizeBytes', 'pageCount',
+            'widthMm', 'heightMm', 'orientation', 'uploadedAt', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'documentId', 'originalName', 'sizeBytes', 'pageCount',
+            'widthMm', 'heightMm', 'orientation', 'sha256', 'uploadedAt', 'createdAt', 'updatedAt'
+          ])
+          && isValidDocumentMeta(incoming(), userId, docId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
+
+      // ---- /users/{userId}/orders/{orderId} ----
+      match /orders/{orderId} {
+        allow get: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(orderId)
+          && incoming().keys().hasAll([
+            'ownerId', 'orderId', 'deviceId', 'documentId', 'documentName',
+            'documentPages', 'pages', 'copies', 'color', 'paperSize', 'duplex',
+            'orientation', 'totalBdt', 'paymentStatus', 'status', 'lockedSettings',
+            'acknowledged', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'orderId', 'deviceId', 'documentId', 'documentName',
+            'documentPages', 'pages', 'copies', 'color', 'paperSize', 'duplex',
+            'orientation', 'totalBdt', 'paymentStatus', 'paymentMethod', 'paymentRef',
+            'status', 'lockedSettings', 'acknowledged', 'lastError', 'createdAt', 'updatedAt'
+          ])
+          && isValidOrder(incoming(), userId, orderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(orderId)
+          && isValidOrder(incoming(), userId, orderId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderId == existing().orderId
+          && incoming().deviceId == existing().deviceId
+          && incoming().documentId == existing().documentId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          // Terminal state locking
+          && !(existing().status in ['completed', 'cancelled'])
+          && (
+            // Action: Authorize / update status & payment metadata without altering locked print settings
+            (
+              (!existing().lockedSettings || (
+                incoming().pages == existing().pages
+                && incoming().copies == existing().copies
+                && incoming().color == existing().color
+                && incoming().paperSize == existing().paperSize
+                && incoming().duplex == existing().duplex
+                && incoming().orientation == existing().orientation
+                && incoming().totalBdt == existing().totalBdt
+              ))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'paymentStatus', 'paymentMethod', 'paymentRef',
+                'status', 'lockedSettings', 'acknowledged', 'lastError', 'updatedAt'
+              ])
+            )
+            ||
+            // Action: Update unlocked draft print settings
+            (
+              !existing().lockedSettings
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'pages', 'copies', 'color', 'paperSize', 'duplex',
+                'orientation', 'totalBdt', 'updatedAt'
+              ])
+            )
+          )
+          && hasParentUser(userId);
+
+        allow delete: if false;
+      }
+    }
+  }
+}
