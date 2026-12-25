@@ -1,0 +1,70 @@
+{
+  "devices": [],
+  "pairingCodes": [
+    {
+      "code": "PD-9VNY",
+      "shopName": "Test Shop",
+      "deviceIdHint": "SMOKETEST",
+      "createdAt": "2026-12-24T17:39:45.414Z",
+      "expiresAt": "2026-12-24T17:54:45.414Z",
+      "used": true,
+      "usedByDeviceId": "SMOKETEST"
+    },
+    {
+      "code": "PD-AYTA",
+      "shopName": "Verify Shop",
+      "deviceIdHint": "VERIFY01",
+      "createdAt": "2026-12-24T17:09:40.635Z",
+      "expiresAt": "2026-12-24T17:24:40.635Z",
+      "used": true,
+      "usedByDeviceId": "VERIFY01"
+    },
+    {
+      "code": "PD-2RH8",
+      "shopName": "My PrintDrop Shop",
+      "deviceIdHint": "SHOP001",
+      "createdAt": "2026-12-24T16:59:08.638Z",
+      "expiresAt": "2026-12-24T17:14:08.638Z",
+      "used": false
+    },
+    {
+      "code": "PD-BUWR",
+      "shopName": "My PrintDrop Shop",
+      "deviceIdHint": "SHOP001",
+      "createdAt": "2026-12-24T16:45:46.897Z",
+      "expiresAt": "2026-12-24T17:00:46.897Z",
+      "used": false
+    },
+    {
+      "code": "PD-KVWG",
+      "shopName": "My PrintDrop Shop",
+      "deviceIdHint": "SHOP001",
+      "createdAt": "2026-12-24T16:41:57.053Z",
+      "expiresAt": "2026-12-24T16:56:57.053Z",
+      "used": false
+    },
+    {
+      "code": "PD-M3WG",
+      "shopName": "My PrintDrop Shop",
+      "deviceIdHint": "SHOP001",
+      "createdAt": "2026-12-24T16:35:05.913Z",
+      "expiresAt": "2026-12-24T16:50:05.913Z",
+      "used": false
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc_e057293a51c8",
+      "originalName": "Fayez_General_Hospital_Lab_Order_Sheet_01-12-2026.pdf",
+      "sizeBytes": 28502,
+      "pageCount": 1,
+      "widthMm": 210,
+      "heightMm": 297,
+      "orientation": "portrait",
+      "uploadedAt": "2026-12-24T16:33:17.579Z",
+      "storedFilename": "doc_e057293a51c8.pdf"
+    }
+  ],
+  "orders": [],
+  "orderCounter": 1024
+}

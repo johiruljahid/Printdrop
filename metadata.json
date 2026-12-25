@@ -1,0 +1,6 @@
+{
+  "name": "PrintDrop",
+  "description": "AI-powered self-service cloud printing platform with 3D chatroom, Bangla & English voice control, PDF analysis, and Windows Print Agent pairing.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
